@@ -1,0 +1,43 @@
+<% $html |n %>
+% $m->abort;
+<%init>
+# Returns /Elements/SelectCustomFieldValueRefreshable with the full value
+# list for one external Select CF on the search page. Mode=load: first open
+# of a lazy field (source caches used). Mode=refresh: the refresh button
+# (the source's RefreshExternalValues is called first, if it has one).
+my $fail = sub {
+    RT->Logger->debug("RefreshExternalCF (search): $_[0]");
+    $r->status(400);
+    $m->out( loc("Unable to refresh values") );
+    $m->abort;
+};
+
+$fail->("Missing CustomField") unless $CustomField && $CustomField =~ /^\d+$/;
+$fail->("Missing Name")        unless defined $Name && length $Name;
+
+my $cf = RT::CustomField->new( $session{'CurrentUser'} );
+$cf->LoadById($CustomField);
+$fail->("CF $CustomField not visible to user") unless $cf->id && $cf->Name;
+$fail->("CF $CustomField not eligible")
+    unless RT::Extension::RefreshExternalCF->Enabled($cf);
+
+if ( ( $Mode // 'refresh' ) ne 'load' ) {
+    my $values = $cf->Values;
+    if ( $values->can('RefreshExternalValues') ) {
+        eval { $values->RefreshExternalValues; 1 }
+            or RT->Logger->error( "RefreshExternalCF: "
+                . ref($values) . "->RefreshExternalValues failed: $@" );
+    }
+}
+
+my $html = eval {
+    $m->scomp( '/Elements/SelectCustomFieldValueRefreshable',
+        CustomField => $cf, Name => $Name, LoadNow => 1 );
+};
+$fail->("Render failed for CF $CustomField: $@") if $@;
+</%init>
+<%args>
+$CustomField => undef
+$Name        => undef
+$Mode        => undef
+</%args>

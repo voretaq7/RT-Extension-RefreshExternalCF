@@ -1,0 +1,97 @@
+%# Search-page (Query Builder) value widget for an external Select CF: the
+%# same <select> /Elements/SelectCustomFieldValue renders, plus a refresh
+%# button. Lazy fields start as a placeholder (only "-" and "(no value)")
+%# and load the list the first time the dropdown is opened.
+%#
+%# Once loaded, the list is the source's values, then an optgroup
+%# "Not in <SourceDescription>" with the values stored on records that the
+%# source no longer returns (search page only). Typed values are accepted
+%# too (for "matches"), see refresh-external-cf.js.
+%#
+%# RT's "Select Custom Field" rows clone just the <select> by name, so the
+%# button is a sibling, not a wrapper; the JS adds one next to each clone.
+%# The options are the plain names, as RT draws them; with
+%# RT::Extension::CFValueDescriptions installed its filter labels them. The
+%# option value (what goes into the query) is always the plain name.
+%# No "selectpicker" class: refresh-external-cf.js initializes it (always
+%# with a search box, so values can be typed).
+% if ( $loaded && $m->comp_exists('/Elements/AddCFValueDescriptions') ) {
+%# RT::Extension::CFValueDescriptions labels the source's values (it reads
+%# the same per-request list used below; "Not in ..." values aren't in it
+%# and stay plain).
+<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField, RenderType => 'Dropdown' &>\
+<& .select, %ARGS, Default => $Default, Entries => \@entries, Stored => \@stored, Loaded => $loaded, Url => $url &>\
+</&>
+% } else {
+<& .select, %ARGS, Default => $Default, Entries => \@entries, Stored => \@stored, Loaded => $loaded, Url => $url &>
+% }
+<button type="button" class="btn btn-sm btn-outline-secondary refresh-external-cf-button rexcf-search-refresh"
+  title="<% $label %>" aria-label="<% $label %>" data-rexcf-search-cf="<% $CustomField->id %>">
+  <span class="refresh-external-cf-icon"><% GetSVGImage( Name => 'arrow-clockwise' ) |n %></span>
+  <span class="refresh-external-cf-spinner spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+</button>
+<%init>
+$m->callback( CallbackPage => '/Elements/SelectCustomFieldValue',
+    Name => $Name, CustomField => $CustomField, Default => \$Default );
+$Default = '' unless defined $Default;
+
+my $loaded = $LoadNow || !RT::Extension::RefreshExternalCF->LazyMode($CustomField);
+
+# The source's names, in RT's order. Uses the per-request cached list,
+# like the core widget (and RT::Extension::CFValueDescriptions' filter).
+my @entries;
+my $seen_default = $Default eq '' || $Default eq 'NULL';
+if ($loaded) {
+    my $values = CachedCustomFieldValues($CustomField);
+    while ( my $value = $values->Next ) {
+        push @entries, $value->Name;
+        $seen_default ||= $value->Name eq $Default;
+    }
+}
+# Values stored on records but no longer returned by the source (exact
+# match on the name; anything the source returns is never listed here).
+my @stored;
+if ($loaded) {
+    my %in_source = map { $_ => 1 } @entries;
+    @stored = grep { !$in_source{$_} } RT::Extension::RefreshExternalCF->StoredValues($CustomField);
+    $seen_default ||= grep { $_ eq $Default } @stored;
+}
+push @entries, $Default unless $seen_default;
+
+my $url   = RT->Config->Get('WebPath') . '/Helpers/RefreshExternalCFSearch';
+my $label = loc( 'Refresh [_1] values', $CustomField->Name );
+</%init>
+<%args>
+$Name        => undef
+$CustomField => undef
+$Default     => undef
+$LoadNow     => 0
+</%args>
+<%def .select>
+<select name="<% $Name %>" class="form-select rexcf-search-select"
+  data-rexcf-search-cf="<% $CustomField->id %>"
+  data-rexcf-search-url="<% $Url %>"
+  data-rexcf-search-state="<% $Loaded ? 'loaded' : 'placeholder' %>">
+<option value=""<% $Default eq '' ? ' selected="selected"' : '' |n %>>-</option>
+<option value="NULL"<% $Default eq 'NULL' ? ' selected="selected"' : '' |n %>><&|/l&>(no value)</&></option>
+% for my $name (@$Entries) {
+<option value="<% $name %>"<% $name eq $Default ? ' selected="selected"' : '' |n %>><% $name %></option>
+% }
+% if (@$Stored) {
+<optgroup label="<% loc( 'Not in [_1]', RT::Extension::RefreshExternalCF->SourceLabel($CustomField) ) %>" data-rexcf-not-in-source="1">
+%   for my $name (@$Stored) {
+<option value="<% $name %>"<% $name eq $Default ? ' selected="selected"' : '' |n %>><% $name %></option>
+%   }
+</optgroup>
+% }
+</select>
+<%args>
+$Name        => undef
+$CustomField => undef
+$Default     => ''
+$Entries     => []
+$Stored      => []
+$Loaded      => 0
+$Url         => ''
+</%args>
+</%def>

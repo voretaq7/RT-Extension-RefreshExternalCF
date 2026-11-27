@@ -1,0 +1,59 @@
+/* RT::Extension::RefreshExternalCF */
+.refresh-external-cf .refresh-external-cf-input {
+    min-width: 0; /* let TomSelect shrink inside the flex row */
+}
+
+.refresh-external-cf .refresh-external-cf-button {
+    flex: 0 0 auto;
+    line-height: 1;
+    padding: 0.375rem 0.5rem;
+}
+
+/* Icon normally, spinner while the htmx request is in flight */
+.refresh-external-cf .refresh-external-cf-spinner {
+    display: none;
+}
+.refresh-external-cf .refresh-external-cf-button.htmx-request .refresh-external-cf-spinner {
+    display: inline-block;
+}
+.refresh-external-cf .refresh-external-cf-button.htmx-request .refresh-external-cf-icon {
+    display: none;
+}
+
+/* Field is locked while refreshing. (Not ".refreshing": RT 6 already uses
+   that class and dims every child to 0.3, including the button.) */
+.refresh-external-cf.refresh-external-cf-busy .refresh-external-cf-input {
+    opacity: 0.55;
+    cursor: progress;
+}
+
+/* Keep the button and spinner fully visible while busy: Bootstrap dims
+   disabled buttons, and RT dims children of any .htmx-request element. */
+.refresh-external-cf .refresh-external-cf-button.htmx-request:disabled,
+.refresh-external-cf .refresh-external-cf-button.htmx-request > .refresh-external-cf-spinner {
+    opacity: 1;
+}
+
+/* Search page (Query Builder): value dropdown + refresh button side by side */
+.rexcf-search {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.25rem;
+}
+.rexcf-search > .ts-wrapper {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.rexcf-search .refresh-external-cf-button {
+    flex: 0 0 auto;
+    line-height: 1;
+    padding: 0.375rem 0.5rem;
+}
+.rexcf-search .refresh-external-cf-spinner { display: none; }
+.rexcf-search .refresh-external-cf-button.htmx-request .refresh-external-cf-spinner { display: inline-block; }
+.rexcf-search .refresh-external-cf-button.htmx-request .refresh-external-cf-icon { display: none; }
+.rexcf-search .refresh-external-cf-button.htmx-request:disabled { opacity: 1; }
+.rexcf-search.refresh-external-cf-busy > .ts-wrapper {
+    opacity: 0.55;
+    cursor: progress;
+}

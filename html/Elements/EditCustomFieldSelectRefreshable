@@ -1,0 +1,226 @@
+%# Wraps the core /Elements/EditCustomFieldSelect with a refresh button.
+%# The wrapper <div> is the htmx swap target: the helper returns a fresh
+%# copy of this whole component, so only this one field is replaced.
+%#
+%# States (data-lazy-state):
+%#   (none)        normal field, values rendered by RT's EditCustomFieldSelect
+%#   placeholder   lazy field not loaded yet: only the current value(s), no
+%#                 call to the source
+%#   scoped        lazy cascade child showing only the categories selected in
+%#                 its parent (one, or several for a multi-value parent),
+%#                 fetched with ExternalValuesForCategory/-Categories
+%#   loaded        lazy field after loading the full list (normal RT widget)
+<div class="refresh-external-cf d-flex align-items-start gap-1" data-cf-id="<% $CustomField->id %>" data-input-name="<% $input_name %>"
+% if ( $lazy_mode ) {
+  data-lazy-mode="<% $lazy_mode %>" data-lazy-state="<% $state %>"
+% }
+% if ( $scope_parent ) {
+  data-scope-parent="<% $scope_parent %>"
+% }
+% if ( $state eq 'scoped' ) {
+  data-scope-value="<% join( ', ', @scope_values ) %>" data-scope-values="<% JSON( \@scope_values ) %>"
+% }
+>
+  <div class="refresh-external-cf-input flex-grow-1">
+% if ( $state eq 'placeholder' || $state eq 'scoped' ) {
+%   my $select = $m->scomp( '.select', CustomField => $CustomField, InputName => $input_name, AddClass => $AddClass,
+%       Size => $size, DescribedBy => $DescribedBy, Multiple => $Multiple, ShowEmpty => $show_empty,
+%       AnySelected => $any_selected, Groups => \@groups, Selected => \%selected );
+%   if ( $state eq 'scoped' && $has_descriptions ) {
+%# RT::Extension::CFValueDescriptions labels the one-category list from the
+%# values the source just returned (its filter's Values argument).
+<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField, RenderType => $render_type, Values => \@scoped &>\
+<% $select |n %>\
+</&>
+%   } else {
+<% $select |n %>
+%   }
+% } elsif ( $has_descriptions ) {
+%# RT::Extension::CFValueDescriptions: its filter rewrites the core
+%# component's option labels (block from that extension's README).
+<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField &>\
+<& /Elements/EditCustomFieldSelect, %ARGS &>\
+</&>
+% } else {
+<& /Elements/EditCustomFieldSelect, %ARGS &>
+% }
+  </div>
+  <button type="button"
+    class="btn btn-sm btn-outline-secondary refresh-external-cf-button"
+    title="<% $label %>" aria-label="<% $label %>"
+    hx-get="<% $helper_url %>"
+    hx-trigger="click, refresh-external-cf:load"
+    hx-vals="<% JSON( { RenderArgs => JSON( \%render ) } ) %>"
+    hx-include="closest .refresh-external-cf"
+    hx-target="closest .refresh-external-cf"
+    hx-swap="outerHTML"
+    hx-sync="this:replace"
+    hx-disabled-elt="this"
+    hx-indicator="this">
+    <span class="refresh-external-cf-icon"><% GetSVGImage( Name => 'arrow-clockwise' ) |n %></span>
+    <span class="refresh-external-cf-spinner spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+  </button>
+</div>
+<%init>
+my $render_type = $RenderType || $CustomField->RenderType || '';
+my $show_button = RT::Extension::RefreshExternalCF->IsSelectRenderType($render_type);
+return $m->comp( '/Elements/EditCustomFieldSelect', %ARGS ) unless $show_button;
+
+# Same naming rule EditCustomFieldSelect uses for select-style render types.
+my $input_name = $Name || ( $NamePrefix // '' ) . $CustomField->Id . '-Values';
+
+my $lazy_mode = RT::Extension::RefreshExternalCF->LazyMode($CustomField);
+
+# A lazy cascade child: the parent's input name, as RT's cascade code
+# would use it (data-cascade-based-on-name matches with name^=).
+my $scope_parent;
+if ( $lazy_mode && $CustomField->BasedOnObj->id ) {
+    $scope_parent = $BasedOnName || ( $NamePrefix // '' ) . $CustomField->BasedOnObj->id . '-Value';
+}
+
+my @scope_values = ref $ScopeValues eq 'ARRAY' ? @$ScopeValues : ();
+
+my $state = '';
+if ($lazy_mode) {
+    $state = $ScopedValues ? 'scoped'
+           : $LoadNow      ? 'loaded'
+           :                 'placeholder';
+}
+
+# Placeholder / scoped rendering (our own <select>; RT's widget would call
+# the source, and its cascade wiring would filter against a list we don't
+# have).
+my ( @options, @groups, @scoped, %selected, $any_selected, $show_empty, $size );
+
+# RT::Extension::CFValueDescriptions installed? It does all labelling.
+my $has_descriptions = $m->comp_exists('/Elements/AddCFValueDescriptions');
+if ( $state eq 'placeholder' || $state eq 'scoped' ) {
+    my @current = RT::Extension::RefreshExternalCF->CurrentValues(
+        Default => $ARGS{Default}, Values => $ARGS{Values} );
+
+    # Groups: [ optgroup label or undef, [ names ] ]. Scoped values are used exactly as the
+    # source returned them -- no deduplication; that's the source's job.
+    # Like RT's own widget, a name returned under two categories is rendered
+    # under both (TomSelect then shows that one value under each header), so
+    # the condition is visible if it ever arises.
+    if ( $state eq 'placeholder' ) {
+        @options = @current;
+        @groups  = ( [ undef, [@options] ] );
+    }
+    else {
+        @scoped  = grep { ref $_ eq 'HASH' && defined $_->{name} && length $_->{name} } @$ScopedValues;
+        my @rows = map  { [ $_->{name}, $_->{category} ] } @scoped;
+        @options = map { $_->[0] } @rows;
+
+        # Grouped by category in the order the helper returned them;
+        # optgroups only when several categories are shown (a multi-value
+        # parent).
+        my %categories = map { ( $_->[1] // '' ) => 1 } @rows;
+        if ( keys %categories > 1 ) {
+            for my $row (@rows) {
+                my $label = defined $row->[1] && length $row->[1] ? $row->[1] : undef;
+                if ( @groups && ( $groups[-1][0] // "\0" ) eq ( $label // "\0" ) ) {
+                    push @{ $groups[-1][1] }, $row->[0];
+                }
+                else {
+                    push @groups, [ $label, [ $row->[0] ] ];
+                }
+            }
+        }
+        else {
+            @groups = ( [ undef, [@options] ] );
+        }
+    }
+
+    # Labels are left to RT::Extension::CFValueDescriptions, if installed:
+    #  - placeholder: plain names. Descriptions aren't known without the
+    #    fetch lazy loading avoids (the loaded field is filtered normally).
+    #  - scoped: its filter gets the values the source just returned.
+
+    my %available = map { lc($_) => 1 } @options;
+    %selected     = map { lc($_) => 1 } grep { $available{ lc $_ } } @current;
+    $any_selected = %selected ? 1 : 0;
+    $show_empty   = RT::Extension::RefreshExternalCF->ShowEmptyOption(
+        $CustomField, %ARGS, Multiple => $Multiple );
+
+    my $rows = $render_type eq 'Dropdown' ? 0 : ( $Rows || 0 );
+    $size = $rows && ( $Multiple || $render_type eq 'Select box' ) ? $rows : 1;
+}
+
+# Context object lets the helper re-check rights the same way RT's
+# CF autocomplete helper does (queue/class-scoped SeeCustomField grants).
+my $context = $CustomField->ContextObject;
+$context = $Object if !$context && $Object && $Object->can('id') && $Object->id;
+
+# Everything needed to re-render this field identically.
+my %render = (
+    CustomField => $CustomField->id,
+    InputName   => $input_name,
+    ( map { defined $ARGS{$_} ? ( $_ => $ARGS{$_} ) : () }
+        qw(Name NamePrefix BasedOnName Multiple MaxValues Rows RenderType
+           HideCategory DescribedBy AddClass ShowEmptyOption) ),
+    $context
+        ? ( ContextType => ref($context), ContextId => $context->id )
+        : (),
+);
+
+my $helper_url = RT->Config->Get('WebPath')
+    . ( $session{CurrentUser}->Privileged ? '' : '/SelfService' )
+    . '/Helpers/RefreshExternalCF';
+
+my $label = loc( 'Refresh [_1] values', $CustomField->Name );
+</%init>
+<%args>
+$CustomField  => undef
+$Object       => undef
+$Name         => undef
+$NamePrefix   => undef
+$BasedOnName  => undef
+$RenderType   => undef
+$Multiple     => 0
+$Rows         => undef
+$DescribedBy  => undef
+$AddClass     => undef
+$LoadNow      => 0
+$ScopedValues => undef
+$ScopeValues  => undef
+</%args>
+<%def .select>
+<select name="<% $InputName %>" id="<% $InputName %>"
+  class="CF-Edit CF-<% $CustomField->id %>-Edit form-select selectpicker <% $AddClass // '' %>"
+% if ( $Size > 1 ) {
+  size="<% $Size %>"
+% }
+% if ( defined $DescribedBy ) {
+  aria-describedby="<% $DescribedBy %>"
+% }
+  <% $Multiple ? 'multiple="multiple"' : '' |n %>>
+% if ( $ShowEmpty ) {
+<option value=""<% !$AnySelected ? ' selected="selected"' : '' |n %>><&|/l&>(no value)</&></option>
+% }
+% for my $group (@$Groups) {
+%   my ( $group_label, $names ) = @$group;
+%   if ( defined $group_label ) {
+<optgroup label="<% $group_label %>">
+%   }
+%   for my $option (@$names) {
+<option value="<% $option %>"<% $Selected->{ lc $option } ? ' selected="selected"' : '' |n %>><% $option %></option>
+%   }
+%   if ( defined $group_label ) {
+</optgroup>
+%   }
+% }
+</select>
+<%args>
+$CustomField
+$InputName
+$AddClass    => undef
+$Size        => 1
+$DescribedBy => undef
+$Multiple    => 0
+$ShowEmpty   => 0
+$AnySelected => 0
+$Groups      => []
+$Selected    => {}
+</%args>
+</%def>

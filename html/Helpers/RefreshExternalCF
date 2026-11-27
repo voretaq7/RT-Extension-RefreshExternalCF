@@ -1,0 +1,142 @@
+<% $html |n %>
+% $m->abort;
+<%init>
+# Re-render a single external-values Select CF. Called via htmx (hx-get)
+# by the button in /Elements/EditCustomFieldSelectRefreshable; the response
+# replaces just that field's wrapper <div>.
+
+my $fail = sub {
+    my ( $msg, $level ) = @_;
+    RT->Logger->log( level => $level || 'debug', message => "RefreshExternalCF: $msg" );
+    # 200 + HX-Reswap:none keeps the existing field in place and lets RT's
+    # standard actionsChanged handler show the message.
+    $r->headers_out->{'HX-Reswap'}  = 'none';
+    $r->headers_out->{'HX-Trigger'} = JSON(
+        { actionsChanged => { messages => [ loc("Unable to refresh values") ], isWarning => 1 } },
+        ascii => 1,
+    );
+    $m->abort;
+};
+
+my %render = eval { %{ JSON::from_json( $RenderArgs // '{}' ) } };
+$fail->("Bad RenderArgs: $@") if $@;
+
+my $cf_id      = delete $render{CustomField};
+my $input_name = delete $render{InputName};
+my $ctx_type   = delete $render{ContextType};
+my $ctx_id     = delete $render{ContextId};
+
+$fail->("Missing CustomField")  unless $cf_id && $cf_id =~ /^\d+$/;
+$fail->("Missing InputName")    unless defined $input_name && length $input_name;
+
+# Only allow the arguments EditCustomFieldSelect understands.
+my %allowed = map { $_ => 1 }
+    qw(Name NamePrefix BasedOnName Multiple MaxValues Rows RenderType
+       HideCategory DescribedBy AddClass ShowEmptyOption);
+delete $render{$_} for grep { !$allowed{$_} || ref $render{$_} } keys %render;
+
+# Load the CF the same way /Helpers/Autocomplete/CustomFieldValues does:
+# validate the context as the system user, then re-load everything as the
+# current user so rights are enforced.
+my $SystemCF = RT::CustomField->new( RT->SystemUser );
+$SystemCF->LoadById($cf_id);
+$fail->("No such CF $cf_id") unless $SystemCF->id;
+
+my $CustomFieldObj = RT::CustomField->new( $session{'CurrentUser'} );
+
+if ( $ctx_type && $ctx_id ) {
+    my $context = $SystemCF->LoadContextObject( $ctx_type, $ctx_id );
+    $fail->("Bad context $ctx_type #$ctx_id") unless $context;
+    $fail->("Context not valid for CF $cf_id")
+        unless $SystemCF->ValidateContextObject($context);
+
+    $context = $context->new( $session{'CurrentUser'} );
+    $context->LoadById($ctx_id);
+    $CustomFieldObj->SetContextObject($context);
+}
+
+$CustomFieldObj->LoadById($cf_id);
+$fail->("CF $cf_id not visible to user") unless $CustomFieldObj->Name;
+$fail->("CF $cf_id not eligible")
+    unless RT::Extension::RefreshExternalCF->Enabled($CustomFieldObj);
+
+# The name the field was rendered with must match this CF, so a crafted
+# request can't be used to read arbitrary form args.
+$fail->("InputName does not match CF $cf_id")
+    unless $input_name =~ /(?:^|-)\Q$cf_id\E-Values?$/;
+
+# Mode: "refresh" = the user clicked the button (drop caches first);
+# "load" = a lazy field loading for the first time or because its parent
+# changed (use caches).
+my $refresh = ( $Mode // 'refresh' ) ne 'load';
+
+# Lazy cascade child scoped to its parent's value(s)? A multi-value parent
+# (multi-select or checkbox list) sends every selected value; the child
+# then shows those categories only.
+my $lazy_mode = RT::Extension::RefreshExternalCF->LazyMode($CustomFieldObj);
+my $values    = $CustomFieldObj->Values;    # no fetch until iterated
+my ( $scoped, @categories );
+if ( $Scope && $lazy_mode && $CustomFieldObj->BasedOnObj->id ) {
+    my %seen;
+    @categories = grep { defined && length && !$seen{$_}++ }
+        ref $ParentValue eq 'ARRAY' ? @$ParentValue : ($ParentValue);
+    if ( !@categories ) {
+        $scoped = 1;     # parent has no value: nothing to show, no fetch
+    }
+    elsif ( RT::Extension::RefreshExternalCF->SupportsCategory($values) ) {
+        $scoped = 1;
+    }
+    # else: a source without ExternalValuesForCategory/-Categories -- load
+    # the full list and let RT's cascade code filter it on the page.
+}
+
+# Give the source class a chance to drop any cache it keeps: once for the
+# whole list, or once per category shown.
+if ( $refresh && $values->can('RefreshExternalValues') && !( $scoped && !@categories ) ) {
+    for my $args ( $scoped ? ( map { [ Category => $_ ] } @categories ) : ( [] ) ) {
+        eval { $values->RefreshExternalValues(@$args); 1 }
+            or RT->Logger->error( "RefreshExternalCF: "
+                . ref($values) . "->RefreshExternalValues failed: $@" );
+    }
+}
+
+# Whatever the user currently has selected (sent via hx-include) becomes
+# the default, so their unsaved choice survives the refresh.
+my $current = $ARGS{$input_name};
+my @current = grep { defined && length }
+    ref $current eq 'ARRAY' ? @$current : ($current);
+
+# Render inside eval: if the source class dies (remote system down, bad
+# data, ...) RT's error handler would answer 200 with an error page, and
+# htmx would swap that in place of the field -- leaving the CF's -Magic
+# input behind, so saving the form would clear the value. Keep the field
+# and warn instead.
+my $html = eval {
+    my %state;
+    if ($scoped) {
+        %state = (
+            ScopedValues => RT::Extension::RefreshExternalCF->FetchCategories( $values, @categories ),
+            ScopeValues  => [@categories],
+        );
+    }
+    else {
+        %state = ( LoadNow => 1 );
+    }
+
+    $m->scomp(
+        '/Elements/EditCustomFieldSelectRefreshable',
+        %render,
+        %state,
+        CustomField => $CustomFieldObj,
+        Default     => ( @current ? \@current : '' ),
+    );
+};
+$fail->( "Refreshing CF $cf_id failed: " . ( $@ || 'no output' ), 'error' )
+    unless defined $html && length $html;
+</%init>
+<%args>
+$RenderArgs  => undef
+$Mode        => 'refresh'
+$Scope       => 0
+$ParentValue => undef
+</%args>

@@ -1,0 +1,22 @@
+<%init>
+# Called from /Elements/EditCustomField (SELF:Content) right before the
+# per-type edit component is chosen. Redirect the stock Select widget, or
+# RT::Extension::CFValueDescriptions' wrapper of it (our wrapper applies
+# that extension's description filter itself, so Plugin() order doesn't
+# matter). If something else changed it (e.g. the "Set from external
+# source" Display override for user CFs, or another extension), leave it.
+return unless $Name && ref $Name eq 'SCALAR';
+my %ours = map { $_ => 1 } qw(
+    EditCustomFieldSelect
+    /Elements/EditCustomFieldSelect
+    /Elements/EditCustomFieldSelectDescribed
+);
+return unless $ours{ $$Name // '' };
+return unless RT::Extension::RefreshExternalCF->Enabled($CustomField);
+
+$$Name = '/Elements/EditCustomFieldSelectRefreshable';
+</%init>
+<%args>
+$Name        => undef
+$CustomField => undef
+</%args>

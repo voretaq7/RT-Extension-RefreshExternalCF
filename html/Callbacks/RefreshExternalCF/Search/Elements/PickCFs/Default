@@ -1,0 +1,36 @@
+<%init>
+# Query Builder (ticket, transaction and asset searches all go through
+# /Search/Elements/PickCFs): every CF gets a hidden condition row whose value
+# widget is /Elements/SelectCustomFieldValue. For external Select fields this
+# extension handles, use our version instead: refresh button, and for lazy
+# fields a placeholder that loads the list on first open; plus the
+# matches / doesn't match operators.
+# (/Elements/SelectCustomFieldValueDescribed is RT::Extension::CFValueDescriptions'
+# wrapper of the core widget; ours applies that extension's filter itself,
+# so replace it too.)
+return unless ref $Conditions eq 'ARRAY';
+for my $line (@$Conditions) {
+    my $value = ref $line eq 'HASH' ? $line->{Value} : undef;
+    next unless ref $value eq 'HASH'
+        && ( $value->{Type} // '' ) eq 'component'
+        && ( $value->{Path} // '' ) =~ m{^/Elements/SelectCustomFieldValue(?:Described)?$};
+    my $cf = ref $value->{Arguments} eq 'HASH' ? $value->{Arguments}{CustomField} : undef;
+    next unless $cf && RT::Extension::RefreshExternalCF->Enabled($cf);
+    $value->{Path} = '/Elements/SelectCustomFieldValueRefreshable';
+
+    # RT offers only is / isn't for Select fields. Values here can also be
+    # typed, so add RT's partial matches (TicketSQL LIKE / NOT LIKE).
+    $line->{Op} = {
+        Type      => 'component',
+        Path      => '/Elements/SelectCustomFieldOperator',
+        Arguments => {
+            Options => [ loc('is'), loc("isn't"), loc('matches'), loc("doesn't match") ],
+            Values  => [ '=', '!=', 'LIKE', 'NOT LIKE' ],
+            Default => '=',
+        },
+    };
+}
+</%init>
+<%args>
+$Conditions => undef
+</%args>
