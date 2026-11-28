@@ -229,30 +229,6 @@ which normally reads each field's whole list.
 - The server still finishes an aborted request (a browser can't cancel the
   work in progress).
 
-## With RT-Extension-CFValueDescriptions
-
-This extension draws only plain names, exactly as RT does. **All labelling
-is done by RT-Extension-CFValueDescriptions**: if
-`/Elements/AddCFValueDescriptions` exists (that extension is installed),
-the widgets below are wrapped in its filter, which applies the field's
-`%CFValueDescriptions` settings (`Format`, `FormatFields`, ...) and adds
-`title` / `data-description`. Without it, nothing is labelled and every
-field shows what stock RT shows (`../tests/nocfvd.js` checks this against
-RT with neither extension).
-
-| Field state | What the filter labels from |
-|---|---|
-| Normal, and lazy fields once fully loaded | The field's full list, which RT loaded in that request. Refreshes and lazy loads come back described too, since the helper renders the same wrapper. |
-| Lazy, one category (`scoped`) | The values `ExternalValuesForCategory` just returned, passed to the filter (its `Values` argument): the full list isn't loaded, which is the point of lazy loading. |
-| Query Builder, once loaded | The full list, as above. Values in the "Not in ..." group aren't in it and stay plain. |
-| Lazy placeholder | Not wrapped: **plain names** until the field loads (descriptions aren't known without the fetch lazy loading avoids). |
-
-Values are still saved as plain names. Include `description` in the hashes
-your `ExternalValuesForCategory` returns for scoped lists to be described,
-and any other keys the field's `FormatFields` names (e.g. `rank`).
-Requires RT-Extension-CFValueDescriptions 0.02 or later (the filter's
-`Values` argument); with 0.01, one-category lists show plain names.
-
 ## Install
 
 ```
@@ -312,3 +288,12 @@ sub RefreshExternalValues {
 # AI
 
 This extension was coded with assistance from Claude & manually reviewed.
+
+## Tests
+
+`claude-tests/` has Playwright tests that run against a live RT 6 with only
+this extension installed, using their own fixture and test data sources
+(`setup.pl`): the refresh button, lazy loading, cascades, multi-value
+parents, failures, the Query Builder, and a comparison with stock RT. See
+`claude-tests/README.md` for how to run them.
+
