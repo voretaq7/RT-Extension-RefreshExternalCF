@@ -8,7 +8,7 @@
 %#                 call to the source
 %#   scoped        lazy cascade child showing only the categories selected in
 %#                 its parent (one, or several for a multi-value parent),
-%#                 fetched with ExternalValuesForCategory/-Categories
+%#                 fetched with ExternalValuesForCategories
 %#   loaded        lazy field after loading the full list (normal RT widget)
 <div class="refresh-external-cf d-flex align-items-start gap-1" data-cf-id="<% $CustomField->id %>" data-input-name="<% $input_name %>"
 % if ( $lazy_mode ) {

@@ -52,9 +52,9 @@ setCF(TICKET, 'Orders', ['X-1']);
     group: [...s.querySelectorAll('optgroup')].map(g => ({ label: g.label, values: [...g.querySelectorAll('option')].map(o => o.value) })) }));
   check('3. After first open: group holds only values not in the source (current ones, no history)',
     J(bl.group) === J([{ label: GROUP, values: ['Old & <weird>', 'Retired 99'] }]), J(bl.group));
-  check('3. Source values listed above, unchanged', bl.source.includes('Item 03') && bl.source.filter(v => /^Item/.test(v)).length === 12, J(bl.source.length));
+  check('3. Stored values the source has listed above (Item 03, Item 07)', J(bl.source.filter(v => /^Item/.test(v))) === J(['Item 03', 'Item 07']), J(bl.source));
   const dd = await page.locator('.ts-dropdown:visible .ts-dropdown-content').evaluate(c => [...c.querySelectorAll('.optgroup-header, .option')].map(e => (e.classList.contains('optgroup-header') ? '# ' : '') + e.textContent.trim()));
-  check('3. Dropdown: source values, then the group header and its values, last', dd.slice(-3).join('|') === `# ${GROUP}|Old & <weird>|Retired 99` && dd.includes('Item 12'), J(dd.slice(-4)));
+  check('3. Dropdown: source values, then the group header and its values, last', dd.slice(-3).join('|') === `# ${GROUP}|Old & <weird>|Retired 99` && dd.includes('Item 07'), J(dd.slice(-4)));
   await page.locator('.ts-dropdown:visible .ts-dropdown-content').evaluate(c => { c.scrollTop = c.scrollHeight; c.dispatchEvent(new Event('scroll')); }); await page.waitForTimeout(300);
   await H.screenshot(page, '5-not-in-source', { clip: await rowN(0).boundingBox().then(x => ({ x: x.x - 10, y: x.y - 60, width: x.width + 340, height: 420 })) });
 
@@ -62,9 +62,14 @@ setCF(TICKET, 'Orders', ['X-1']);
   const input = page.locator('.ts-dropdown:visible .dropdown-input');
   check('4. Search box present', await input.count() === 1);
   reqs = [];
-  await input.fill('9'); await page.waitForTimeout(400);
+  await input.fill('7'); await page.waitForTimeout(400);
   const f9 = await page.locator('.ts-dropdown:visible .ts-dropdown-content').evaluate(c => [...c.querySelectorAll('.optgroup-header, .option')].map(e => (e.classList.contains('optgroup-header') ? '# ' : '') + e.textContent.trim()));
-  check('4. Typing filters the loaded list; group stays last; no request', f9[0] === 'Item 09' && f9.indexOf(`# ${GROUP}`) > 0 && f9[f9.length - 1] === 'Retired 99' && reqs.length === 0, J(f9));
+  check('4. Typing filters the loaded list; no request', J(f9) === J(['Item 07']) && reqs.length === 0, J(f9));
+  await input.fill('e'); await page.waitForTimeout(400);
+  const fe = await page.locator('.ts-dropdown:visible .ts-dropdown-content').evaluate(c => [...c.querySelectorAll('.optgroup-header, .option')].map(e => (e.classList.contains('optgroup-header') ? '# ' : '') + e.textContent.trim()));
+  const gi = fe.indexOf(`# ${GROUP}`);
+  check('4. ... the group stays last', gi > 0 && fe.indexOf('Item 03') < gi && fe.indexOf('Item 07') < gi
+    && J(fe.slice(gi + 1).sort()) === J(['Old & <weird>', 'Retired 99']) && reqs.length === 0, J(fe));
   await H.screenshot(page, '6-type-ahead', { clip: await rowN(0).boundingBox().then(x => ({ x: x.x - 10, y: x.y - 60, width: x.width + 340, height: 260 })) });
   await input.fill('retired'); await page.waitForTimeout(300);
   await page.locator('.ts-dropdown:visible .option', { hasText: 'Retired 99' }).first().click(); await page.waitForTimeout(200);

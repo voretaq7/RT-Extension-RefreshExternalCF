@@ -86,17 +86,18 @@ if ( $Scope && $lazy_mode && $CustomFieldObj->BasedOnObj->id ) {
     elsif ( RT::Extension::RefreshExternalCF->SupportsCategory($values) ) {
         $scoped = 1;
     }
-    # else: a source without ExternalValuesForCategory/-Categories -- load
+    # else: a source without ExternalValuesForCategories -- load
     # the full list and let RT's cascade code filter it on the page.
 }
 
-# Give the source class a chance to drop any cache it keeps: once for the
-# whole list, or once per category shown.
-if ( $refresh && $values->can('RefreshExternalValues') && !( $scoped && !@categories ) ) {
-    for my $args ( $scoped ? ( map { [ Category => $_ ] } @categories ) : ( [] ) ) {
-        eval { $values->RefreshExternalValues(@$args); 1 }
-            or RT->Logger->error( "RefreshExternalCF: "
-                . ref($values) . "->RefreshExternalValues failed: $@" );
+# Give the source class a chance to drop any cache it keeps for what's
+# about to be read: the whole list (ClearCache), or the categories shown
+# (ClearCacheForCategories, once). Only the method paired with the fetch.
+if ( $refresh && !( $scoped && !@categories ) ) {
+    my ( $method, @args ) = $scoped ? ( 'ClearCacheForCategories', [@categories] ) : ('ClearCache');
+    if ( $values->can($method) ) {
+        eval { $values->$method(@args); 1 }
+            or RT->Logger->error( "RefreshExternalCF: " . ref($values) . "->$method failed: $@" );
     }
 }
 

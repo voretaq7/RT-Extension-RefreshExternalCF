@@ -16,6 +16,7 @@
 #   <RTPATH>/etc/RT_SiteConfig.d/RefreshExternalCF-tests.pm             Plugin(), sources, lazy fields
 #   <RTPATH>/var/refresh-external-cf-tests/                             source data, caches, calls.log,
 #                                                                       fixture.json (ids for the tests)
+#   two tickets, and two assets with an Asset Model value
 # Nothing here needs any extension other than RefreshExternalCF.
 
 use strict;
@@ -34,7 +35,7 @@ use RT;
 my %opt = map { $_ => 1 } @ARGV;
 my $here = File::Spec->rel2abs( dirname(__FILE__) );
 my $DIR  = "$RTPATH/var/refresh-external-cf-tests";
-my @SOURCES = map {"RT::CustomFieldValues::RefreshExternalCFTest$_"} '', 'Scoped', 'Batch';
+my @SOURCES = map {"RT::CustomFieldValues::RefreshExternalCFTest$_"} '', 'Scoped';
 
 # Lazy fields (RefreshExternalCF's %RefreshExternalCFLazy).
 my @LAZY = (
@@ -42,7 +43,7 @@ my @LAZY = (
     'Vendor Orders'  => 'focus',      # source without ExternalValuesForCategory (fallback)
     'Big List'       => 'visible',
     'Clients Orders' => 'focus',      # parent Clients: multi-select
-    'Account Orders' => 'focus',      # parent Accounts: checkbox list; batch source
+    'Account Orders' => 'focus',      # parent Accounts: checkbox list
     'Asset Model'    => 'focus',      # asset CF (asset Query Builder)
 );
 
@@ -95,8 +96,9 @@ for my $class (@SOURCES) {
     ( my $file = $class ) =~ s{::}{/}g;
     copy( "$here/lib/$file.pm", "$RTPATH/local/lib/$file.pm" ) or die "copy $file.pm: $!";
 }
+unlink "$RTPATH/local/lib/RT/CustomFieldValues/RefreshExternalCFTestBatch.pm";    # before 6.0.1
 my $config = write_config( plugin => 1 );
-unlink glob("$DIR/cache-cf-*"), "$DIR/slow", "$DIR/fail";
+unlink glob("$DIR/cache-cf-*"), "$DIR/slow", "$DIR/fail", "$DIR/no-fornames", "$DIR/no-clearnames";
 
 # Source data (the tests change parts of it).
 my $o = sub { my ( $name, $category, $description ) = @_; { name => $name, ( $category ? ( category => $category ) : () ), ( $description ? ( description => $description ) : () ) } };
@@ -122,7 +124,7 @@ my %values = (
 # ---------------------------------------------------------------- RT objects
 RT::LoadConfig(); RT::Init();
 my $queue = RT::Queue->new( RT->SystemUser ); $queue->Load('General') or die "no General queue";
-my ( $SRC, $SCOPED, $BATCH ) = @SOURCES;
+my ( $SRC, $SCOPED ) = @SOURCES;
 
 # name, values class (undef: stored in RT), MaxValues, RenderType, based on, lookup type
 my $T = 'RT::Queue-RT::Ticket';
@@ -140,7 +142,7 @@ my @FIELDS = (
     [ 'Clients',        $SRC,    0, 'Select box' ],
     [ 'Clients Orders', $SCOPED, 1, 'Dropdown', 'Clients' ],
     [ 'Accounts',       $SRC,    0, 'List' ],
-    [ 'Account Orders', $BATCH,  0, 'Select box', 'Accounts' ],
+    [ 'Account Orders', $SCOPED, 0, 'Select box', 'Accounts' ],
     [ 'Asset Model',    $SRC,    1, 'Dropdown', undef, RT::Asset->CustomFieldLookupType ],
 );
 my %cf;
@@ -191,9 +193,26 @@ my %MAIN = ( %LAZY_VALUES, 'Department' => ['Legal'], 'Cost Center' => ['CC-100'
 set_values( $main, $_, $MAIN{$_} ) for sort keys %MAIN;
 my $second = ticket('RefreshExternalCF stored values ticket');
 
+# Assets with an Asset Model (the asset Query Builder lists stored values).
+my @assets;
+for ( [ 'RefreshExternalCF test asset 1', 'M-100' ], [ 'RefreshExternalCF test asset 2', 'M-200' ] ) {
+    my ( $name, $model ) = @$_;
+    my $assets = RT::Assets->new( RT->SystemUser );
+    $assets->Limit( FIELD => 'Name', VALUE => $name );
+    my $a = $assets->First;
+    unless ($a) {
+        $a = RT::Asset->new( RT->SystemUser );
+        my ( $id, $msg ) = $a->Create( Name => $name, Catalog => 'General assets' );
+        die "asset $name: $msg" unless $id;
+    }
+    set_values( $a, 'Asset Model', [$model] );
+    push @assets, $a->id;
+}
+
 my %fixture = (
     ticket  => $main->id,
     ticket2 => $second->id,
+    assets  => \@assets,
     queue   => $queue->id,
     cf      => { map { $_ => $cf{$_}->id } keys %cf },
     lazy    => { @LAZY },

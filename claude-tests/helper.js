@@ -54,7 +54,8 @@ const flag = (name, on) => { const f = `${DIR}/${name}`; if (on) fs.writeFileSyn
 const CALLS = `${DIR}/calls.log`;
 const mark = () => fs.existsSync(CALLS) ? fs.statSync(CALLS).size : 0;
 const callsSince = m => fs.existsSync(CALLS) ? fs.readFileSync(CALLS, 'utf8').slice(m).split('\n').filter(Boolean) : [];
-// "Client Orders", "Client Orders category Globex", "Account Orders categories North, South in one call"
+// "Client Orders", "Client Orders category Globex", "Account Orders categories North, South in one call",
+// "Cost Center names CC-100, CC-200"
 const fetchesSince = m => callsSince(m).filter(l => /^fetched /.test(l)).map(l => l.replace(/.*values for CF /, '').replace(/ from the source.*/, ''));
 const clearsSince = m => callsSince(m).filter(l => /^cache cleared /.test(l)).map(l => l.replace(/^cache cleared for CF /, ''));
 

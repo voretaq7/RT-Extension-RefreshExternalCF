@@ -1,8 +1,10 @@
 // Multi-value cascade parents. Fields from setup.pl:
 //   Clients         multi-value, Select box  (eager parent)
-//   Clients Orders  lazy (focus), single-value child, source: ExternalValuesForCategory (one call per category)
+//   Clients Orders  lazy (focus), single-value child
 //   Accounts        multi-value, List render (checkboxes)  (eager parent)
-//   Account Orders  lazy (focus), multi-value child, source: ExternalValuesForCategories (one call for all)
+//   Account Orders  lazy (focus), multi-value child
+// Both children: ExternalValuesForCategories, one call for every category
+// not cached in the source; ClearCacheForCategories on refresh.
 const H = require('./helper');
 const { BASE, CF, TICKET, check, rtCoreHistoryRace, flag } = H;
 
@@ -89,11 +91,11 @@ const S = a => [...a].sort();
     c.state === 'placeholder' && eq(c.opts, ['A-1']) && a.state === 'placeholder' && eq(a.opts, ['N-1']), J({ c, a }));
 
   // ---------------------------------------------------------------------
-  console.log('--- Clients (multi-select) -> Clients Orders (one call per category)');
+  console.log('--- Clients (multi-select) -> Clients Orders');
   m = mark();
   await addClient('Globex'); await idle(CF.ClientsOrders);
   c = await info(CF.ClientsOrders);
-  check('2. Clients = Acme + Globex: fetched exactly those two categories', eq(S(fetchesSince(m)), ['Clients Orders category Acme', 'Clients Orders category Globex']), J(fetchesSince(m)));
+  check('2. Clients = Acme + Globex: fetched exactly those two categories, in one call', eq(fetchesSince(m), ['Clients Orders categories Acme, Globex']), J(fetchesSince(m)));
   check('2. Child shows Acme and Globex orders only, grouped by client', c.state === 'scoped' && eq(c.scope, ['Acme', 'Globex']) &&
     eq(c.opts, ['A-1', 'A-2', 'G-1', 'G-2']) && eq(c.groups, ['Acme:A-1,A-2', 'Globex:G-1,G-2']), J(c));
   check('2. Saved order A-1 still selected (Acme still selected)', eq(c.selected, ['A-1']), J(c.selected));
@@ -119,8 +121,8 @@ const S = a => [...a].sort();
   m = mark();
   await W(CF.ClientsOrders).locator('.refresh-external-cf-button').click(); await idle(CF.ClientsOrders);
   c = await info(CF.ClientsOrders);
-  check('5. Refresh: cache cleared and refetched for each selected client, nothing else',
-    eq(S(clearsSince(m)), ['Clients Orders category Globex', 'Clients Orders category Initech']) && eq(S(fetchesSince(m)), ['Clients Orders category Globex', 'Clients Orders category Initech']), `${J(clearsSince(m))} ${J(fetchesSince(m))}`);
+  check('5. Refresh: cache cleared for each selected client (one ClearCacheForCategories), refetched in one call, nothing else',
+    eq(S(clearsSince(m)), ['Clients Orders category Globex', 'Clients Orders category Initech']) && eq(fetchesSince(m), ['Clients Orders categories Globex, Initech']), `${J(clearsSince(m))} ${J(fetchesSince(m))}`);
   check('5. New order G-3 appears', c.opts.includes('G-3'), J(c.opts));
 
   m = mark();
@@ -140,7 +142,7 @@ const S = a => [...a].sort();
   check('6b. Five rapid changes, slow source: list matches the final selection (Initech)', eq(parentNow, ['Initech']) && eq(c.scope, ['Initech']) && eq(c.opts, ['I-1']) && !c.busy, `${J(parentNow)} ${J(c)}`);
 
   // ---------------------------------------------------------------------
-  console.log('--- Accounts (checkbox list) -> Account Orders (one call for all categories)');
+  console.log('--- Accounts (checkbox list) -> Account Orders');
   await open(); m = mark();
   await account('South').check(); await idle(CF.AccountOrders);
   a = await info(CF.AccountOrders);
@@ -150,7 +152,7 @@ const S = a => [...a].sort();
   m = mark();
   await account('East').check(); await idle(CF.AccountOrders);
   a = await info(CF.AccountOrders);
-  check('8. Tick East: batched call asks only for East', eq(fetchesSince(m), ['Account Orders categories East']) && a.opts.includes('E-1'), `${J(fetchesSince(m))} ${J(a.opts)}`);
+  check('8. Tick East: the call asks only for East', eq(fetchesSince(m), ['Account Orders category East']) && a.opts.includes('E-1'), `${J(fetchesSince(m))} ${J(a.opts)}`);
 
   // pick a second order in the multi-value child, then untick North
   await openCtl(W(CF.AccountOrders).locator('.ts-control')); await page.locator('.ts-dropdown:visible .option', { hasText: 'S-2' }).first().click();
@@ -173,8 +175,8 @@ const S = a => [...a].sort();
   clearCaches(); await open(); m = mark();
   await W(CF.ClientsOrders).locator('.ts-control').click(); await idle(CF.ClientsOrders);
   c = await info(CF.ClientsOrders);
-  check('11. Opening the placeholder: scoped to ALL three saved clients, one fetch each', c.state === 'scoped' && eq(c.scope, ['Acme', 'Globex', 'Initech']) &&
-    eq(S(fetchesSince(m)), ['Clients Orders category Acme', 'Clients Orders category Globex', 'Clients Orders category Initech']) && eq(c.selected, ['G-1']), `${J(c)} ${J(fetchesSince(m))}`);
+  check('11. Opening the placeholder: scoped to ALL three saved clients, one call for the three', c.state === 'scoped' && eq(c.scope, ['Acme', 'Globex', 'Initech']) &&
+    eq(fetchesSince(m), ['Clients Orders categories Acme, Globex, Initech']) && eq(c.selected, ['G-1']), `${J(c)} ${J(fetchesSince(m))}`);
   await page.keyboard.press('Escape');
 
   check('No JS errors', errors.length === 0, errors.join(' | '));

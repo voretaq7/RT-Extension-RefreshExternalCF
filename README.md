@@ -18,7 +18,7 @@ Targets RT 6.0.x (built against 6.0.4 source).
 |---|---|
 | `html/Callbacks/RefreshExternalCF/Elements/EditCustomField/EditComponentName` | Hooks the `EditComponentName` callback in `/Elements/EditCustomField`; for eligible CFs it swaps the stock `EditCustomFieldSelect` for the wrapper below. Every place RT edits CFs through `EditCustomField` gets the button (create/modify pages, inline edit, Quick Create, SelfService, …). |
 | `html/Elements/EditCustomFieldSelectRefreshable` | Renders the core `/Elements/EditCustomFieldSelect` unchanged, inside a `<div class="refresh-external-cf">`, plus a button with `hx-get` / `hx-include="closest …"` / `hx-target="closest …"` / `hx-swap="outerHTML"`. For lazy fields it renders instead a placeholder (current values only) or a one-category list (`data-lazy-state` = `placeholder` / `scoped` / `loaded`). |
-| `html/Helpers/RefreshExternalCF` (+ SelfService wrapper) | Loads the CF as the current user (context-object rights check copied from RT's CF autocomplete helper), calls the optional `RefreshExternalValues` hook (button clicks only, `Mode=refresh`), for lazy cascade children fetches one category via `ExternalValuesForCategory` (`Scope`, `ParentValue`), and returns a fresh copy of the wrapper with the submitted selection as `Default`. On any failure it replies `HX-Reswap: none` and fires RT's `actionsChanged` warning. |
+| `html/Helpers/RefreshExternalCF` (+ SelfService wrapper) | Loads the CF as the current user (context-object rights check copied from RT's CF autocomplete helper), calls the optional `ClearCache` / `ClearCacheForCategories` hook (button clicks only, `Mode=refresh`), for lazy cascade children fetches the parent's categories via `ExternalValuesForCategories` (`Scope`, `ParentValue`), and returns a fresh copy of the wrapper with the submitted selection as `Default`. On any failure it replies `HX-Reswap: none` and fires RT's `actionsChanged` warning. |
 | `static/js/refresh-external-cf.js` | Triggers lazy loads (focus, visibility, parent change); locks the field while a request runs (counting overlapping requests); keeps failed refreshes from replacing the field or reloading the page (see *Error handling*); re-binds cascade **children** when the refreshed field is a cascade **parent**. RT's own `htmx.onLoad` handlers re-initialize TomSelect and cascade-child bindings on the new element. |
 | `static/css/refresh-external-cf.css` | Layout, dimmed field while busy, and icon → spinner swap while the request is in flight. |
 
@@ -111,18 +111,17 @@ Keys are CF names or ids. A lazy field must also be eligible for the button
 - **Lazy cascade child** (the field is "based on" another, e.g. *Orders*
   based on *Customer*): additionally loads **every time the parent's value
   changes**, scoped to that value:
-  - If the source implements `ExternalValuesForCategory` (or
-    `ExternalValuesForCategories`), only the parent's selected categories
-    are fetched and shown. The current order stays selected if it belongs to
+  - If the source implements `ExternalValuesForCategories`, only the
+    parent's selected categories (plus any values without a category) are
+    fetched and shown. The current order stays selected if it belongs to
     a selected customer, otherwise it's cleared. Parent with no value →
     empty list, no fetch.
   - **Multi-value parents** (multi-select, or a checkbox list) work the same
     way: every selected value is sent, the child shows those categories
     grouped under a header each (`<optgroup>`), and adding or removing a
     parent value reloads it — fetching only categories your source hasn't
-    cached. Several categories come from one `ExternalValuesForCategories`
-    call if the source has it, otherwise one `ExternalValuesForCategory`
-    call each. Values are shown exactly as the source returns them, with no
+    cached. All of them come from one `ExternalValuesForCategories` call.
+    Values are shown exactly as the source returns them, with no
     deduplication (that's the source's job): like RT's own cascade, a name
     returned under two selected categories appears under both headers.
     TomSelect merges the two into one choice (both save the same name), and
@@ -134,41 +133,58 @@ Keys are CF names or ids. A lazy field must also be eligible for the button
     moment: if a response was lost in the race, the field reloads (up to 3
     times in a row). The last selection always wins.
 - **Refresh button** on a scoped child clears and refetches only the
-  categories shown (`RefreshExternalValues( Category => ... )`, once per
-  category). Lazy loads triggered
-  by focus/visibility/parent changes **don't** call `RefreshExternalValues`,
-  so your source's cache is used.
+  categories shown (one `ClearCacheForCategories([...])`, then one
+  `ExternalValuesForCategories([...])`). Lazy loads triggered by
+  focus/visibility/parent changes **don't** clear anything, so your
+  source's cache is used.
 - On the server, RT doesn't validate Select values against the list for
   external sources (`RT::CustomField::_CanonicalizeValueSelect` skips it),
   so saving never triggers a full fetch.
 
 ### Source class API
 
-```perl
-sub ExternalValuesForCategory {
-    my ( $self, $category ) = @_;           # the parent's value, untrusted
-    return [ map { { name => $_->{id}, category => $category } }
-             fetch_orders_for_customer($category) ];
-}
+Each narrower fetch has a cache-clearing method to pair with it (all
+optional; arguments are arrayrefs, untrusted):
 
-# Optional: several categories in one call (multi-value parents). If
-# present it's used instead of calling ExternalValuesForCategory per category.
+| Fetch | Clears its cache | Cleared by |
+|---|---|---|
+| `ExternalValues` | `ClearCache` | refresh button, edit page, whole list |
+| `ExternalValuesForCategories(\@cats)` | `ClearCacheForCategories(\@cats)` | refresh button, edit page, lazy child showing some categories |
+| `ExternalValuesForNames(\@names)` | `ClearCacheForNames(\@names)` | refresh button, search page (the stored names) |
+
+A clearing method only drops cached values; the field is drawn again
+afterwards, which calls the fetch. Only the method paired with the fetch
+is called (no fallback to `ClearCache`). Before 6.0.1 these were
+`ExternalValuesForCategory( CATEGORY )` and `RefreshExternalValues`; they
+aren't called any more.
+
+```perl
+# The parent's selected categories (one, or several for a multi-value
+# parent), plus any values without a category.
 sub ExternalValuesForCategories {
     my ( $self, $categories ) = @_;         # arrayref of parent values
     return [ map { { name => $_->{id}, category => $_->{customer} } }
              fetch_orders_for_customers(@$categories) ];
 }
 
-sub RefreshExternalValues {
-    my ( $self, %args ) = @_;               # Category => ... when scoped
-    ...
+# Optional, for the search page: only the values with these names (the
+# values stored in RT), with their descriptions. Without it the search page
+# lists the stored names plain. RT-Extension-CFValueDescriptions uses it too.
+sub ExternalValuesForNames {
+    my ( $self, $names ) = @_;              # arrayref of names, untrusted
+    return [ map { { name => $_->{id}, description => $_->{title} } }
+             lookup_orders_by_id(@$names) ];
 }
+
+sub ClearCache              { my ( $self ) = @_;              ... }   # the whole list
+sub ClearCacheForCategories { my ( $self, $categories ) = @_; ... }   # arrayref
+sub ClearCacheForNames      { my ( $self, $names ) = @_;      ... }   # arrayref
 ```
 
 Same return format as `ExternalValues`; include `category` in what
 `ExternalValuesForCategories` returns so values land under the right
-header (`ExternalValuesForCategory` results default to the category asked
-for). A per-category cache in the source
+header (when one category was asked for, values without one are shown
+under it). A per-category cache in the source
 keeps switching back and forth between parent values cheap: each switch
 reloads the field.
 
@@ -176,30 +192,47 @@ reloads the field.
 
 RT's Query Builder (ticket, transaction and asset searches) renders a value
 dropdown for every custom field, in hidden rows, while the page is built,
-which normally reads each field's whole list.
+which normally reads each field's whole list. For the fields this extension
+handles it never does: a search can only match values stored in RT, so the
+dropdown lists those.
+
+- **What's listed:** the values currently set on any ticket, asset or
+  transaction (per the field's type), from one
+  `SELECT DISTINCT Content FROM ObjectCustomFieldValues` per field. Only
+  current values (a search can't match values kept only in history), and
+  values from records the user can't see are included. If the source class
+  has `ExternalValuesForNames` (see "Source class API" above), it is
+  called once with those names, and the values it returns are listed with
+  their descriptions, in the source's `sortorder` if it gives one, else by
+  name. A source without it gets the stored names, plain, sorted. The
+  source's whole list (`ExternalValues`) is never fetched here, so a large
+  field (orders, say, when not scoped by customer) costs one query in RT
+  and one lookup of the names in use.
 
 - **Refresh button:** every field that gets a button on the edit pages gets
   one next to its value dropdown in the Query Builder too, including copies
-  in the "Select Custom Field" rows. One click refreshes the field's source
-  once and updates **every** copy of that field on the page that has loaded
-  its list; each copy keeps its own selection. Copies are locked, with the
+  in the "Select Custom Field" rows. One click reloads the field's list
+  once (see below) and updates **every** copy of that field on the page
+  that has loaded its list; each copy keeps its own selection. Copies are locked, with the
   spinner on their button, while it runs.
 - **Lazy fields** (any field in `%RefreshExternalCFLazy`, either mode) show
   only `-` and `(no value)` until their dropdown is first opened (click, or
-  tab into it). Then the **whole** list is fetched (the search page has no
-  parent value to scope by) and the dropdown opens with it. Picking the same
-  field in another row reuses that response.
-- **Values no longer in the source:** below the source's values, a group
+  tab into it). Then the list is loaded as above and the dropdown opens
+  with it. Picking the same field in another row reuses that response.
+- **Values no longer in the source:** with `ExternalValuesForNames`, the
+  stored values it doesn't return are listed after the others, in a group
   named "Not in *SourceDescription*" (the source class's
-  `SourceDescription`) lists the values currently set on any ticket, asset
-  or transaction (per the field's type) that the source doesn't return, so
-  they can still be searched for. A value the source returns is never in
-  that group (exact match on the name). Only current values are listed (a
-  search can't match values kept only in history), and values from records
-  the user can't see are included. They come from one
-  `SELECT DISTINCT Content FROM ObjectCustomFieldValues` per field: when
-  the field is built for non-lazy fields, on first open for lazy ones, and
-  again on each refresh. They have no description.
+  `SourceDescription`), so they can still be searched for (exact match on
+  the name; no description). Without it there's no way to tell, so there's
+  no group. If `ExternalValuesForNames` fails, a warning is logged and the
+  stored names are listed plain. The list is read when the field is built
+  (non-lazy fields), on first open (lazy ones), and again on each refresh.
+  A refresh here calls the source's `ClearCacheForNames` with the stored
+  names (if it has one), then reads the stored values again and calls
+  `ExternalValuesForNames` (picking up values set on records since). The
+  whole list's cache (`ClearCache`) is left alone: the search page
+  doesn't use it, and clearing it would make the next edit page fetch the
+  whole list again.
 - **Type-ahead:** every one of these dropdowns has a search box (whatever
   `$SelectLiveSearchLimit` says) that filters the loaded list as you type,
   the "Not in ..." group always last. Filtering never re-queries; only the
@@ -212,8 +245,9 @@ which normally reads each field's whole list.
   Typed values are not checked against the list, so `is 'typo'` simply
   finds nothing.
 - **Descriptions:** with RT-Extension-CFValueDescriptions installed, its
-  filter labels the source's values as on the edit pages ("Not in ..."
-  values stay plain). The query gets the plain name.
+  filter labels the values `ExternalValuesForNames` returned as on the edit
+  pages ("Not in ..." values, and every value of a source without the
+  method, stay plain). The query gets the plain name.
 - If a load or refresh fails, RT's error message is shown and the field
   stays as it was and usable; the next open or click tries again.
 - RT's simple asset search form (`/Asset/Search/`) and the user admin
@@ -264,14 +298,18 @@ Clear the Mason cache (`rm -rf /opt/rt6/var/mason_data/obj`) and restart.
 
 RT doesn't cache external values across requests — `CachedCustomFieldValues`
 only memoizes within one request — so a re-render already calls
-`ExternalValues` again. If *your* class caches, add a hook; the helper calls
-it only when the button is clicked (not for lazy loads):
+`ExternalValues` again. If *your* class caches, add the clearing method
+paired with each fetch it caches (see "Source class API"); they're called
+only when a refresh button is clicked, never for lazy loads:
 
 ```perl
-sub RefreshExternalValues {
-    my ( $self, %args ) = @_;
+sub ClearCache {
+    my $self = shift;
     delete $MY_CACHE{ $self->{'__external_cf'} };   # CF id
-    # $args{Category}: set when a lazy child shows one category
+}
+sub ClearCacheForCategories {
+    my ( $self, $categories ) = @_;
+    delete $MY_CACHE_BY_CATEGORY{ $self->{'__external_cf'} }{$_} for @$categories;
 }
 ```
 

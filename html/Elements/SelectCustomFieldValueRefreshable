@@ -3,10 +3,13 @@
 %# button. Lazy fields start as a placeholder (only "-" and "(no value)")
 %# and load the list the first time the dropdown is opened.
 %#
-%# Once loaded, the list is the source's values, then an optgroup
-%# "Not in <SourceDescription>" with the values stored on records that the
-%# source no longer returns (search page only). Typed values are accepted
-%# too (for "matches"), see refresh-external-cf.js.
+%# Once loaded, the list is the values stored on records in RT, never the
+%# source's whole list: those the source's ExternalValuesForNames finds
+%# (with their descriptions), then an optgroup "Not in <SourceDescription>"
+%# with those it doesn't. A source without ExternalValuesForNames: the
+%# stored names, plain, no group (see RT::Extension::RefreshExternalCF's
+%# SearchValues). Typed values are accepted too (for "matches"), see
+%# refresh-external-cf.js.
 %#
 %# RT's "Select Custom Field" rows clone just the <select> by name, so the
 %# button is a sibling, not a wrapper; the JS adds one next to each clone.
@@ -16,10 +19,9 @@
 %# No "selectpicker" class: refresh-external-cf.js initializes it (always
 %# with a search box, so values can be typed).
 % if ( $loaded && $m->comp_exists('/Elements/AddCFValueDescriptions') ) {
-%# RT::Extension::CFValueDescriptions labels the source's values (it reads
-%# the same per-request list used below; "Not in ..." values aren't in it
-%# and stay plain).
-<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField, RenderType => 'Dropdown' &>\
+%# RT::Extension::CFValueDescriptions labels the values from the values
+%# looked up below ("Not in ..." values aren't among them and stay plain).
+<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField, RenderType => 'Dropdown', Values => \@values &>\
 <& .select, %ARGS, Default => $Default, Entries => \@entries, Stored => \@stored, Loaded => $loaded, Url => $url &>\
 </&>
 % } else {
@@ -37,25 +39,16 @@ $Default = '' unless defined $Default;
 
 my $loaded = $LoadNow || !RT::Extension::RefreshExternalCF->LazyMode($CustomField);
 
-# The source's names, in RT's order. Uses the per-request cached list,
-# like the core widget (and RT::Extension::CFValueDescriptions' filter).
-my @entries;
-my $seen_default = $Default eq '' || $Default eq 'NULL';
+# The values stored on records in RT, looked up by name in the source
+# (never its whole list), and those it doesn't return.
+my ( @values, @entries, @stored );
 if ($loaded) {
-    my $values = CachedCustomFieldValues($CustomField);
-    while ( my $value = $values->Next ) {
-        push @entries, $value->Name;
-        $seen_default ||= $value->Name eq $Default;
-    }
+    my ( $values, $stored ) = RT::Extension::RefreshExternalCF->SearchValues( $CustomField, ClearCache => $ClearCache );
+    @values  = @$values;
+    @entries = map { $_->{name} } @values;
+    @stored  = @$stored;
 }
-# Values stored on records but no longer returned by the source (exact
-# match on the name; anything the source returns is never listed here).
-my @stored;
-if ($loaded) {
-    my %in_source = map { $_ => 1 } @entries;
-    @stored = grep { !$in_source{$_} } RT::Extension::RefreshExternalCF->StoredValues($CustomField);
-    $seen_default ||= grep { $_ eq $Default } @stored;
-}
+my $seen_default = $Default eq '' || $Default eq 'NULL' || grep { $_ eq $Default } @entries, @stored;
 push @entries, $Default unless $seen_default;
 
 my $url   = RT->Config->Get('WebPath') . '/Helpers/RefreshExternalCFSearch';
@@ -66,6 +59,7 @@ $Name        => undef
 $CustomField => undef
 $Default     => undef
 $LoadNow     => 0
+$ClearCache  => 0
 </%args>
 <%def .select>
 <select name="<% $Name %>" class="form-select rexcf-search-select"

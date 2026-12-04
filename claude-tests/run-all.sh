@@ -8,7 +8,7 @@ out=$(perl setup.pl 2>&1) || { echo "$out"; exit 1; }
 echo "$out" | grep -v "^\[" | head -1
 eval "$RT_RESTART" || exit 1
 status=0
-for t in basic lazy cascade fail multi dupecheck search search-asset search-stored stock; do
+for t in basic lazy cascade fail multi dupecheck search search-asset search-stored search-names stock; do
   out=$(node "$t.js" 2>&1)
   pass=$(echo "$out" | grep -c '^PASS'); fail=$(echo "$out" | grep -c '^FAIL'); crash=$(echo "$out" | grep -c '^CRASH')
   printf '%-14s %3d passed, %d failed%s\n' "$t" "$pass" "$fail" "$( [ "$crash" -gt 0 ] && echo ', CRASHED')"

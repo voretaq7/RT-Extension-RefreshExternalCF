@@ -84,7 +84,7 @@ function plugin(on) {
   const lazyPh = LAZY.filter(id => edit[id]).map(id => [id, edit[id].filter(r => r[0]).map(r => r.slice(1).join('|'))]);
   check('B3. lazy placeholders: plain current values only', lazyPh.every(([, rows]) => rows.every(r => !/\|[^|]/.test(r.replace(/^[^|]*/, '')))), J(lazyPh));
 
-  // One-category list: pick a parent value -> ExternalValuesForCategory
+  // One-category list: pick a parent value -> ExternalValuesForCategories
   await page.locator(`.refresh-external-cf[data-cf-id="${CF.Client}"] .ts-control`).first().click();
   await page.locator('.ts-dropdown:visible .option', { hasText: 'Globex' }).first().click();
   await page.waitForFunction(id => { const w = document.querySelector(`.refresh-external-cf[data-cf-id="${id}"]`); return w && w.dataset.lazyState === 'scoped' && !w.classList.contains('refresh-external-cf-busy'); }, CF.ClientOrders, { timeout: 20000 });
@@ -110,8 +110,11 @@ function plugin(on) {
   // Query Builder
   await open('/Search/Build.html?Query=' + encodeURIComponent("Queue = 'General'"));
   let qb = await qbByName();
-  const qbDiff = Object.keys(stockQB).filter(n => qb[n] && qb[n].length && !eq(stockQB[n], qb[n]));
-  check('B8. Query Builder: loaded dropdowns list the same plain options as stock RT', qbDiff.length === 0 && Object.keys(qb).length > 0, J(qbDiff.map(n => [n, stockQB[n], qb[n]])));
+  // RefreshExternalCF lists only the values stored in RT (that the source has): each
+  // option must be stock RT's, as stock RT draws it.
+  const inStock = (n, rows) => rows.every(r => (stockQB[n] || []).some(x => eq(x, r)));
+  const qbDiff = Object.keys(stockQB).filter(n => qb[n] && qb[n].length && !inStock(n, qb[n]));
+  check('B8. Query Builder: loaded dropdowns list a subset of stock RT\'s options, drawn the same (plain)', qbDiff.length === 0 && Object.keys(qb).length > 0, J(qbDiff.map(n => [n, stockQB[n], qb[n]])));
   // a lazy one, opened
   const lazySel = page.locator(`select[data-rexcf-search-cf="${CF.ClientOrders}"]`).first();
   const lazyName = await lazySel.getAttribute('name');
@@ -119,7 +122,7 @@ function plugin(on) {
   await page.waitForFunction(id => { const s = document.querySelector(`select[data-rexcf-search-cf="${id}"]`); return s && s.dataset.rexcfSearchState === 'loaded'; }, CF.ClientOrders, { timeout: 20000 }).catch(() => {});
   await page.waitForTimeout(500);
   qb = await qbByName();
-  check('B9. Query Builder lazy field once opened: same plain options as stock RT', eq(stockQB[lazyName], qb[lazyName]), J([lazyName, stockQB[lazyName], qb[lazyName]]));
+  check('B9. Query Builder lazy field once opened: stock RT\'s plain options, those stored in RT', qb[lazyName] && qb[lazyName].length > 0 && inStock(lazyName, qb[lazyName]), J([lazyName, stockQB[lazyName], qb[lazyName]]));
   check('B10. no description markup on the Query Builder', (await page.locator('[data-description]').count()) === 0);
   check('B11. no JS errors', errors.length === 0, J(errors));
 

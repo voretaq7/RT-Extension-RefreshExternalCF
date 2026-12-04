@@ -43,14 +43,16 @@ restart).
 ## What `setup.pl` sets up
 
 - Test data sources, copied to `$RTPATH/local/lib/RT/CustomFieldValues/`:
-  `RefreshExternalCFTest` (whole list), `…Scoped` (adds
-  `ExternalValuesForCategory`) and `…Batch` (adds
-  `ExternalValuesForCategories`). Their data is the JSON file
+  `RefreshExternalCFTest` (whole list, `ExternalValuesForNames` cached per
+  name, `ClearCache`, `ClearCacheForNames`) and `…Scoped` (adds
+  `ExternalValuesForCategories`, cached per category, and
+  `ClearCacheForCategories`). Their data is the JSON file
   `$RTPATH/var/refresh-external-cf-tests/values.json`; each field's list is
   cached in that directory until the refresh button clears it; every real
   fetch and cache clear is logged to `calls.log` there, which the tests read.
-  Switch files `slow` (each fetch takes 4 s) and `fail` (the source dies) in
-  the same directory.
+  Switch files `slow` (each fetch takes 4 s), `fail` (the source dies) and
+  `no-fornames` (the source hides `ExternalValuesForNames`) in the same
+  directory.
 - `$RTPATH/etc/RT_SiteConfig.d/RefreshExternalCF-tests.pm`: `Plugin()`, the
   sources, and `%RefreshExternalCFLazy` for Client Orders, Vendor Orders,
   Clients Orders, Account Orders (`focus`), Big List (`visible`) and Asset
@@ -60,7 +62,8 @@ restart).
   Level (values stored in RT), Clients → Clients Orders, Accounts (checkbox
   list) → Account Orders; and the asset field Asset Model.
 - Two tickets ("RefreshExternalCF test ticket", "RefreshExternalCF stored
-  values ticket"), and `fixture.json` with the ids.
+  values ticket"), two assets ("RefreshExternalCF test asset 1" and "2",
+  Asset Model M-100 and M-200), and `fixture.json` with the ids.
 
 `perl setup.pl --reset` puts the test ticket's lazy-field values back.
 
@@ -72,11 +75,12 @@ restart).
 | `lazy.js` | lazy placeholders, focus/visible loading, one-category loads, rapid parent changes, failures, inline edit |
 | `cascade.js` | RT's own cascade with the refresh button (child, parent, unsaved parent, slow refresh) |
 | `fail.js` | HTTP errors, network errors, helper refusals, the source dying |
-| `multi.js` | multi-value parents (multi-select, checkbox list), per-category and batched fetches |
+| `multi.js` | multi-value parents (multi-select, checkbox list), one fetch for the categories not cached, refresh clearing only the categories shown |
 | `dupecheck.js` | a name returned under two categories |
 | `search.js` | Query Builder: buttons, lazy fields, one refresh for every copy, failures |
 | `search-asset.js` | asset Query Builder |
 | `search-stored.js` | "Not in …" values, type-ahead, typed values, matches / doesn't match |
+| `search-names.js` | Query Builder lists: only values stored in RT, looked up with `ExternalValuesForNames` (never the whole list), order, the "Not in …" group, a source without the method, a failing lookup, nothing stored, refresh (`ClearCacheForNames` with the stored names, not `ClearCache`) |
 | `stock.js` | with the extension on, every field shows what stock RT shows (needs `RT_RESTART`) |
 
 Tests that need other extensions (e.g. RT-Extension-CFValueDescriptions'

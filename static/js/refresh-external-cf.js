@@ -136,7 +136,7 @@ window.addEventListener('htmx:sendError', function (evt) {
  *
  * A lazy cascade *child* (data-scope-parent) also loads whenever its
  * parent's value changes, scoped to that value: the helper calls the
- * source's ExternalValuesForCategory and returns only that category
+ * source's ExternalValuesForCategories and returns only those categories
  * (data-lazy-state="scoped"). If the source can't do that, the helper
  * returns the full list instead (data-lazy-state="loaded") and RT's own
  * cascade code takes over for that field.

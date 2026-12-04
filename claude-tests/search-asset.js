@@ -1,5 +1,6 @@
-// Asset Query Builder: lazy asset CF placeholder, button, values, plain
-// value in the query.
+// Asset Query Builder: lazy asset CF placeholder, button, values (those
+// stored on assets: setup.pl's two, M-100 and M-200), plain value in the
+// query.
 const H = require('./helper');
 const { BASE, CF, J, check } = H;
 H.clearCaches([CF.AssetModel]);
@@ -20,7 +21,7 @@ H.clearCaches([CF.AssetModel]);
   check('2. Picked: refresh button shown', await row.locator('.rexcf-search-refresh').count() === 1);
   await row.locator('.rt-search-value .ts-control').click(); await page.waitForTimeout(1500);
   const shown = await page.locator('.ts-dropdown:visible .option').allTextContents();
-  check('3. First open loads the values', reqs.length === 1 && shown.includes('M-100') && shown.includes('M-300'), J({ reqs, shown }));
+  check('3. First open loads the stored values (not M-300, which no asset has)', reqs.length === 1 && shown.includes('M-100') && shown.includes('M-200') && !shown.includes('M-300'), J({ reqs, shown }));
   await H.screenshot(page, '4-asset-builder', { clip: await row.boundingBox().then(x => ({ x: x.x - 10, y: x.y - 30, width: x.width + 20, height: 230 })) });
   await page.locator('.ts-dropdown:visible .option', { hasText: 'M-200' }).first().click(); await page.waitForTimeout(200);
   reqs = [];

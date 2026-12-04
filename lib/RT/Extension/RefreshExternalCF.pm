@@ -3,7 +3,7 @@ package RT::Extension::RefreshExternalCF;
 use strict;
 use warnings;
 
-our $VERSION = '6.0.0';
+our $VERSION = '6.0.1';
 
 RT->AddJavaScript('refresh-external-cf.js');
 RT->AddStyleSheets('refresh-external-cf.css');
@@ -70,63 +70,107 @@ until the field is needed:
 
 A lazy field that is "based on" another field (a cascade child) also loads
 whenever the parent's value(s) change. If its source implements
-C<ExternalValuesForCategory> or C<ExternalValuesForCategories> (below), only
+C<ExternalValuesForCategories> (below), only
 the categories selected in the parent are fetched -- one, or several for a
 multi-value parent (shown grouped by category); otherwise the full list is
 loaded once and RT's own cascade code filters it from then on.
 
 =head1 OPTIONAL HOOKS FOR YOUR SOURCE CLASS
 
-=head2 ExternalValuesForCategory CATEGORY
+Besides C<ExternalValues> (the whole list), a source class can offer two
+narrower fetches, and a cache-clearing method to pair with each fetch.
+All are optional; the arguments are arrayrefs of strings from the browser
+or from RT's database, so treat them as untrusted input.
 
-For lazy cascade children: return the same arrayref of hashrefs as
-C<ExternalValues>, but only for one category (the parent field's current
-value). Called with the parent value as given by the browser, so treat it
-as untrusted input.
+    Fetch                                   Clears its cache
+    ExternalValues                          ClearCache
+    ExternalValuesForCategories(\@cats)     ClearCacheForCategories(\@cats)
+    ExternalValuesForNames(\@names)         ClearCacheForNames(\@names)
 
-    sub ExternalValuesForCategory {
-        my ( $self, $category ) = @_;
-        return [ map { { name => $_, category => $category } }
-                 fetch_orders_for_customer($category) ];
-    }
+(Before 6.0.1 there were C<ExternalValuesForCategory( CATEGORY )>, for one
+category, and C<RefreshExternalValues( [ Category => CATEGORY ] )>. Neither
+is called any more: rename them in your source class, giving
+C<ExternalValuesForCategories> a list.)
 
 =head2 ExternalValuesForCategories CATEGORIES
 
-Optional. Like C<ExternalValuesForCategory>, for several categories in one
-call (an arrayref of the parent's selected values). Used instead of calling
-C<ExternalValuesForCategory> once per category when present. Include
-C<category> in each hashref.
+For lazy cascade children: return the same arrayref of hashrefs as
+C<ExternalValues>, but only the values in these categories (the parent
+field's selected values: one, or several for a multi-value parent), plus
+any values without a category, which apply to every category. Called once
+per load with every category needed. Include C<category> in each hashref;
+when one category was asked for, a value without one is shown under it.
+Without this method the full list is loaded and RT's cascade filters it.
 
-=head2 RefreshExternalValues
+    sub ExternalValuesForCategories {
+        my ( $self, $categories ) = @_;
+        return [ map { { name => $_->{id}, category => $_->{customer} } }
+                 fetch_orders_for_customers(@$categories) ];
+    }
 
-RT itself does not cache external values between requests (it only memoizes
-them for the duration of one request via C<CachedCustomFieldValues>), so a
-plain re-render already calls your C<ExternalValues> again.
+=head2 ExternalValuesForNames NAMES
 
-If your source class keeps its own cache (in-process, Memcached, a file,
-...), implement a C<RefreshExternalValues> method. The refresh helper calls
-it, as an object method on a fresh instance, I<only> when the user clicks the
-button (not when a lazy field loads), before the values are re-read. For a
-lazy cascade child showing only some categories it is called once per
-category shown, as C<< RefreshExternalValues( Category => $value ) >>:
+Used on the search page. Return the same arrayref of hashrefs as
+C<ExternalValues>, but only for the values with these names. The Query
+Builder lists only the values stored in RT for the field and looks their
+descriptions up with this, instead of loading the whole list (see
+L</SearchValues>). Without it, the stored names are listed as they are.
+RT::Extension::CFValueDescriptions uses the same method on the ticket view
+and in search results.
+
+    sub ExternalValuesForNames {
+        my ( $self, $names ) = @_;
+        return [ map { { name => $_->{id}, description => $_->{title} } }
+                 lookup_by_ids(@$names) ];
+    }
+
+=head2 ClearCache, ClearCacheForCategories CATEGORIES, ClearCacheForNames NAMES
+
+RT itself does not cache external values between requests (it only
+memoizes them for the duration of one request via
+C<CachedCustomFieldValues>), so a plain re-render already calls your fetch
+methods again. If your source class keeps its own cache (in-process,
+Memcached, a file, ...), implement the clearing method paired with each
+fetch you cache. They only drop cached values; the field is then drawn
+again, which calls the fetch. They are called, as object methods on a
+fresh instance, I<only> when the user clicks a refresh button (never when
+a lazy field loads):
+
+=over
+
+=item * on an edit page, for a field showing its whole list:
+C<ClearCache>;
+
+=item * on an edit page, for a lazy child showing some categories:
+C<ClearCacheForCategories> with those categories, once;
+
+=item * on the search page: C<ClearCacheForNames> with the values stored
+in RT for the field (the names it is about to look up), then
+C<ExternalValuesForNames>. The whole list's cache is left alone.
+
+=back
+
+Each is called only for its own fetch: a source without
+C<ClearCacheForNames> gets nothing cleared on the search page, not
+C<ClearCache>. A clearing method that dies is logged as an error and the
+values are read anyway.
 
     package RT::CustomFieldValues::MySource;
     use base qw(RT::CustomFieldValues::External);
 
-    my %CACHE;
+    my ( %LIST, %BY_CATEGORY );
 
     sub SourceDescription { 'My Source' }
 
     sub ExternalValues {
         my $self = shift;
-        my $cf   = $self->{'__external_cf'};
-        return $CACHE{$cf} ||= fetch_from_remote($cf);
+        return $LIST{ $self->{'__external_cf'} } ||= fetch_from_remote( $self->{'__external_cf'} );
     }
+    sub ClearCache { my $self = shift; delete $LIST{ $self->{'__external_cf'} } }
 
-    sub RefreshExternalValues {
-        my ( $self, %args ) = @_;
-        delete $CACHE{ $self->{'__external_cf'} };
-        # $args{Category} is set when only one category is shown
+    sub ClearCacheForCategories {
+        my ( $self, $categories ) = @_;
+        delete $BY_CATEGORY{ $self->{'__external_cf'} }{$_} for @$categories;
     }
 
 =head1 METHODS
@@ -194,26 +238,25 @@ sub LazyMode {
 =head2 SupportsCategory VALUES
 
 True if the external values object (from C<< $cf->Values >>) can fetch
-individual categories, via C<ExternalValuesForCategory> or
-C<ExternalValuesForCategories>.
+individual categories (C<ExternalValuesForCategories>).
 
 =cut
 
 sub SupportsCategory {
     my $class  = shift;
     my $values = shift or return 0;
-    return $values->can('ExternalValuesForCategories') || $values->can('ExternalValuesForCategory') ? 1 : 0;
+    return $values->can('ExternalValuesForCategories') ? 1 : 0;
 }
 
 =head2 FetchCategories VALUES, CATEGORIES
 
 The values for the given categories (the parent field's selected values),
-as one arrayref of hashrefs: categories in the order given, each sorted the
-way RT sorts external values. Uses the source's
-C<ExternalValuesForCategories( [CATEGORIES] )> if it has one (one call),
-otherwise C<ExternalValuesForCategory( CATEGORY )> once per category.
-Values without a C<category> key are attributed to the category they were
-fetched for. Dies if the source returns something that isn't an arrayref.
+as one arrayref of hashrefs: values without a category first, then the
+categories in the order given, each sorted the way RT sorts external
+values. One call to the source's C<< ExternalValuesForCategories( [CATEGORIES] ) >>.
+When one category is asked for, values without a C<category> key are
+attributed to it. Dies if the source returns something that isn't an
+arrayref.
 
 =cut
 
@@ -223,23 +266,12 @@ sub FetchCategories {
     my @categories = @_;
     return [] unless @categories;
 
-    my @rows;
-    if ( $values->can('ExternalValuesForCategories') ) {
-        my $list = $values->ExternalValuesForCategories( [@categories] );
-        die "ExternalValuesForCategories did not return an array reference\n"
-            unless ref $list eq 'ARRAY';
-        @rows = grep { ref $_ eq 'HASH' } @$list;
-        if ( @categories == 1 ) {
-            $_->{category} //= $categories[0] for @rows;
-        }
-    }
-    else {
-        for my $category (@categories) {
-            my $list = $values->ExternalValuesForCategory($category);
-            die "ExternalValuesForCategory did not return an array reference\n"
-                unless ref $list eq 'ARRAY';
-            push @rows, map { { category => $category, %$_ } } grep { ref $_ eq 'HASH' } @$list;
-        }
+    my $list = $values->ExternalValuesForCategories( [@categories] );
+    die "ExternalValuesForCategories did not return an array reference\n"
+        unless ref $list eq 'ARRAY';
+    my @rows = grep { ref $_ eq 'HASH' } @$list;
+    if ( @categories == 1 ) {
+        $_->{category} //= $categories[0] for @rows;
     }
 
     # Group by category in the order requested (anything else first, e.g.
@@ -311,6 +343,70 @@ sub StoredValues {
         return ();
     }
     return grep { defined && length } @values;
+}
+
+=head2 SearchValues CF
+
+Search page only: the values for the Query Builder's dropdown, without
+loading the field's whole list. Returns two arrayrefs, C<( \@values,
+\@not_in_source )>. With C<< ClearCache => 1 >> (the refresh button), the
+source's C<ClearCacheForNames> is called first, if it has one, with the
+names about to be looked up.
+
+=over
+
+=item * the values stored in RT (L</StoredValues>) that the source's
+C<ExternalValuesForNames> returns, as the hashrefs it returns them (with
+their descriptions and other fields, for
+RT::Extension::CFValueDescriptions), one per name, in the source's
+C<sortorder> if it gives one, else by name;
+
+=item * the stored names it doesn't return (the "Not in ..." group).
+
+=back
+
+Without C<ExternalValuesForNames>, or if it fails (logged as a warning),
+every stored name is returned as C<< { name => NAME } >> and nothing is
+"not in the source": there's no way to tell without the list.
+
+=cut
+
+sub SearchValues {
+    my $class = shift;
+    my $cf    = shift or return ( [], [] );
+    my %args  = @_;
+    my @names = $class->StoredValues($cf) or return ( [], [] );
+    my $plain = sub { ( [ map { { name => $_ } } @names ], [] ) };
+
+    my $source = $cf->Values;    # loads the source class; fetches nothing
+    return $plain->() unless $source->can('ExternalValuesForNames');
+    if ( $args{ClearCache} && $source->can('ClearCacheForNames') ) {
+        eval { $source->ClearCacheForNames( [@names] ); 1 }
+            or RT->Logger->error( "RefreshExternalCF: " . ref($source) . "->ClearCacheForNames failed: $@" );
+    }
+
+    my $list = eval { $source->ExternalValuesForNames( [@names] ) };
+    my $error = $@;    # before anything else can reset it
+    if ( ref $list ne 'ARRAY' ) {
+        chomp $error;
+        RT->Logger->warning( "RefreshExternalCF: ExternalValuesForNames for custom field '" . $cf->Name . "' "
+            . ( length $error ? "failed: $error" : 'did not return an array reference' ) . "; listing the stored names" );
+        return $plain->();
+    }
+
+    my %stored = map { $names[$_] => $_ } 0 .. $#names;    # name => position (by name)
+    my ( %found, @values );
+    for my $v (@$list) {
+        next unless ref $v eq 'HASH' && defined $v->{name} && exists $stored{ $v->{name} };
+        push @values, $v unless $found{ $v->{name} }++;    # one per name: the first
+    }
+    my $order = sub { my $o = $_[0]{sortorder}; defined $o && $o =~ /^-?\d+(?:\.\d+)?$/ ? $o : undef };
+    @values = sort {
+        my ( $x, $y ) = ( $order->($a), $order->($b) );
+        ( defined $x && defined $y ? $x <=> $y : defined $x ? -1 : defined $y ? 1 : 0 )
+            || $stored{ $a->{name} } <=> $stored{ $b->{name} }
+    } @values;
+    return ( \@values, [ grep { !$found{$_} } @names ] );
 }
 
 =head2 SourceLabel CF
