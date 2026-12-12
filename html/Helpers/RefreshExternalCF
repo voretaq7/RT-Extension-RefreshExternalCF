@@ -61,9 +61,18 @@ $fail->("CF $cf_id not eligible")
     unless RT::Extension::RefreshExternalCF->Enabled($CustomFieldObj);
 
 # The name the field was rendered with must match this CF, so a crafted
-# request can't be used to read arbitrary form args.
-$fail->("InputName does not match CF $cf_id")
-    unless $input_name =~ /(?:^|-)\Q$cf_id\E-Values?$/;
+# request can't be used to read arbitrary form args. A name in RT's form
+# for custom fields (...<id>-Values) must be this CF's; any other is a
+# Name the wrapper was given (EditCustomFieldSelect takes one, e.g. a form
+# of another extension that names its fields itself), which isn't one of
+# RT's custom field inputs.
+if ( $input_name =~ /(?:^|-)(\d+)-Values?$/ ) {
+    $fail->("InputName does not match CF $cf_id") unless $1 == $cf_id;
+}
+else {
+    $fail->("InputName does not match CF $cf_id")
+        unless defined $render{Name} && $input_name eq $render{Name};
+}
 
 # Mode: "refresh" = the user clicked the button (drop caches first);
 # "load" = a lazy field loading for the first time or because its parent

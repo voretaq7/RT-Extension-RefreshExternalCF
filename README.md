@@ -316,6 +316,15 @@ sub ClearCacheForCategories {
 ## Notes / limits
 
 - Radio-list and checkbox render types are left alone (no button).
+- Other forms can use the button too: anything that asks for a field's
+  edit component through RT's `EditComponentName` callback (as
+  `/Elements/EditCustomField` does) gets the wrapper, which takes the same
+  arguments as `EditCustomFieldSelect`, including its own input `Name`. A
+  name in RT's form for custom fields (`...<id>-Values`) must belong to
+  the field being refreshed; any other name is accepted as long as it is
+  the `Name` the field was drawn with (it isn't one of RT's custom field
+  inputs, so nothing can be saved to a field through it by normal RT
+  workflows).
 - If the current value is no longer returned by the source, it won't be
   selected after refresh — same as a normal page load; saving the form would
   then clear it.
