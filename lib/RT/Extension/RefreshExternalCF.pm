@@ -224,7 +224,8 @@ sub LazyMode {
     my $cf    = shift or return undef;
     return undef unless $class->Enabled($cf);
 
-    my %lazy = RT->Config->Get('RefreshExternalCFLazy');
+    # Not set: an empty hash (RT returns undef for an option never set).
+    my %lazy = %{ RT->Config->Get('RefreshExternalCFLazy') || {} };
     return undef unless %lazy;
 
     my %by_key = map { lc($_) => $lazy{$_} } keys %lazy;
